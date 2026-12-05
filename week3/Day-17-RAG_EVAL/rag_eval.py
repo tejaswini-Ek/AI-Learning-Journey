@@ -1,35 +1,29 @@
-"""
-RAG pipeline (Qdrant + Groq) + evaluation on a golden dataset.
+# ============================================================
+# PART 1 — IMPORTS AND ENVIRONMENT
+# ============================================================
 
-Metrics
--------
-Retrieval (deterministic, based on doc_id):
-  precision@k = relevant docs retrieved / docs retrieved
-  recall@k    = relevant docs retrieved / total relevant docs
-Generation (LLM-as-judge via Groq):
-  faithfulness = supported claims / total claims   (answer vs retrieved context)
-  relevancy    = relevant claims / total claims    (answer vs question)
-  correctness  = expected facts covered (0 if contradicting golden truth);
-                 for unanswerable questions: 1 if the model refused, else 0
-
-Usage:
-  python rag_eval.py                  # baseline (no is_active filter)
-  python rag_eval.py --filter-active  # only retrieve active docs
-  python rag_eval.py --top-k 5
-"""
 import os
-import re
 import json
-import time
-import argparse
+
 from dotenv import load_dotenv
-from groq import Groq
-from sentence_transformers import SentenceTransformer
+
 from qdrant_client import QdrantClient
+
 from qdrant_client.models import (
-    Distance, VectorParams, PointStruct, Filter, FieldCondition,
-    MatchValue, PayloadSchemaType,
+    Distance,
+    VectorParams,
+    PointStruct,
+    PayloadSchemaType,
 )
+
+from sentence_transformers import SentenceTransformer
+
+from groq import Groq
+
+
+# ============================================================
+# PART 2 — LOAD ENVIRONMENT
+# ============================================================
 
 load_dotenv()
 
@@ -37,209 +31,965 @@ QDRANT_URL = os.getenv("QDRANT_URL")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
-COLLECTION_NAME = "knowledge"
+
+# ============================================================
+# PART 3 — CONNECT TO QDRANT
+# ============================================================
+
+client = QdrantClient(
+    url=QDRANT_URL,
+    api_key=QDRANT_API_KEY
+)
+
+print("Connected to Qdrant Cloud!")
+
+
+# ============================================================
+# PART 4 — CREATE QDRANT COLLECTION
+# ============================================================
+
+COLLECTION_NAME = "rag_eval"
 EMBEDDING_SIZE = 384
-GEN_MODEL = "openai/gpt-oss-120b"
-JUDGE_MODEL = "openai/gpt-oss-120b"
-IDK = "I don't know based on the provided information."
-
-client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
-groq_client = Groq(api_key=GROQ_API_KEY)
-model = SentenceTransformer("all-MiniLM-L6-v2")
 
 
-# ---------------------------------------------------------------- ingestion
-def ingest(path="knowledge.json"):
-    if client.collection_exists(COLLECTION_NAME):
-        client.delete_collection(COLLECTION_NAME)
+if client.collection_exists(COLLECTION_NAME):
 
-    client.create_collection(
-        collection_name=COLLECTION_NAME,
-        vectors_config=VectorParams(size=EMBEDDING_SIZE, distance=Distance.COSINE),
+    print(
+        f"Deleting existing collection: {COLLECTION_NAME}"
     )
-    # Index only the fields you filter on (category / is_active).
-    # "text" does not need a KEYWORD index for vector search.
-    client.create_payload_index(COLLECTION_NAME, "category", PayloadSchemaType.KEYWORD)
-    client.create_payload_index(COLLECTION_NAME, "is_active", PayloadSchemaType.BOOL)
 
-    with open(path, "r", encoding="utf-8") as f:
-        documents = json.load(f)
-
-    embeddings = model.encode([d["text"] for d in documents])
-    points = [
-        PointStruct(id=i + 1, vector=embeddings[i].tolist(), payload=documents[i])
-        for i in range(len(documents))
-    ]
-    client.upsert(collection_name=COLLECTION_NAME, points=points)
-    print(f"Uploaded {len(points)} documents to Qdrant")
+    client.delete_collection(
+        COLLECTION_NAME
+    )
 
 
-# ---------------------------------------------------------------- RAG
-ACTIVE_FILTER = Filter(
-    must=[FieldCondition(key="is_active", match=MatchValue(value=True))]
+client.create_collection(
+
+    collection_name=COLLECTION_NAME,
+
+    vectors_config=VectorParams(
+
+        size=EMBEDDING_SIZE,
+
+        distance=Distance.COSINE
+    )
 )
 
 
-def search_with_filter(query, query_filter=None, top_k=3):
-    query_vector = model.encode(query).tolist()
-    return client.query_points(
+print(
+    f"Created collection: {COLLECTION_NAME}"
+)
+
+
+# ============================================================
+# PART 5 — CREATE CATEGORY INDEX
+# ============================================================
+
+client.create_payload_index(
+
+    collection_name=COLLECTION_NAME,
+
+    field_name="category",
+
+    field_schema=PayloadSchemaType.KEYWORD
+)
+
+
+# ============================================================
+# PART 6 — LOAD KNOWLEDGE
+# ============================================================
+
+with open(
+    "knowledge.json",
+    "r",
+    encoding="utf-8"
+) as f:
+
+    documents = json.load(f)
+
+
+print(
+    f"Loaded {len(documents)} knowledge documents."
+)
+
+
+# ============================================================
+# PART 7 — CREATE EMBEDDINGS
+# ============================================================
+
+print(
+    "Loading embedding model..."
+)
+
+
+model = SentenceTransformer(
+    "all-MiniLM-L6-v2"
+)
+
+
+print(
+    "Embedding model ready!"
+)
+
+
+texts = [
+    document["text"]
+    for document in documents
+]
+
+
+embeddings = model.encode(
+    texts
+)
+
+
+print(
+    f"Generated {len(embeddings)} embeddings."
+)
+
+print(
+    f"Embedding size: {len(embeddings[0])}"
+)
+
+
+# ============================================================
+# PART 8 — CREATE QDRANT POINTS
+# ============================================================
+
+points = []
+
+
+for i in range(len(documents)):
+
+    point = PointStruct(
+
+        id=i + 1,
+
+        vector=embeddings[i].tolist(),
+
+        payload=documents[i]
+    )
+
+    points.append(point)
+
+
+# ============================================================
+# PART 9 — UPLOAD KNOWLEDGE TO QDRANT
+# ============================================================
+
+client.upsert(
+
+    collection_name=COLLECTION_NAME,
+
+    points=points
+)
+
+
+print(
+    f"Uploaded {len(points)} documents to Qdrant!"
+)
+
+
+# ============================================================
+# PART 10 — SEARCH QDRANT
+# ============================================================
+
+def search(query, top_k=3):
+
+    query_vector = model.encode(
+        query
+    ).tolist()
+
+
+    results = client.query_points(
+
         collection_name=COLLECTION_NAME,
+
         query=query_vector,
+
         limit=top_k,
-        with_payload=True,
-        query_filter=query_filter,
+
+        with_payload=True
     ).points
 
 
+    return results
+
+
+# ============================================================
+# PART 11 — CONNECT TO GROQ
+# ============================================================
+
+groq_client = Groq(
+
+    api_key=GROQ_API_KEY
+)
+
+
+# ============================================================
+# PART 12 — ASK THE LLM
+# ============================================================
+
 def ask_llm(question, context):
-    prompt = f"""Answer the question using only the information provided below.
 
-     Context:{context}
+    prompt = f"""
+Answer the question using only the information
+provided in the context.
 
-     Question:{question}
-     If the answer not present in context, say:
-     "I don't know based on the provided information."
+Context:
+{context}
+
+Question:
+{question}
+
+If the answer is not present in the context,
+say:
+
+"I don't know based on the provided information."
 """
+
+
     response = groq_client.chat.completions.create(
-        model=GEN_MODEL,
-        messages=[{"role": "user", "content": prompt}],
+
+        model="openai/gpt-oss-120b",
+
+        messages=[
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ]
     )
+
+
     return response.choices[0].message.content
 
 
-def rag_answer(question, top_k=3, use_filter=False):
-    results = search_with_filter(question, ACTIVE_FILTER if use_filter else None, top_k)
-    retrieved_ids = [r.payload["doc_id"] for r in results]
-    context = "\n".join(r.payload["text"].strip() for r in results)
-    return ask_llm(question, context), context, retrieved_ids
+# ============================================================
+# PART 13 — GOLDEN DATASET
+#
+# Questions for which we know the correct answer.
+# ============================================================
+
+golden_dataset = [
+
+    {
+        "id": 1,
+
+        "question":
+            "How many vacation days do I get?",
+
+        "ground_truth":
+            "Employees in India receive 24 days of paid leave per year.",
+
+        "expected_information":
+            "The retrieved context should contain information that employees receive 24 days of paid leave per year."
+    },
 
 
-# ---------------------------------------------------------------- metrics
-def retrieval_metrics(retrieved_ids, relevant_ids):
-    """Returns (precision, recall). None = not applicable (no relevant docs)."""
-    if not relevant_ids:
-        return None, None
-    hits = len(set(retrieved_ids) & set(relevant_ids))
-    precision = hits / len(retrieved_ids) if retrieved_ids else 0.0
-    recall = hits / len(relevant_ids)
-    return precision, recall
+    {
+        "id": 2,
+
+        "question":
+            "What is the work from home policy?",
+
+        "ground_truth":
+            "Employees work from the office three days every week on Tuesday, Wednesday and Thursday.",
+
+        "expected_information":
+            "The retrieved context should contain the hybrid work policy and the three office days: Tuesday, Wednesday and Thursday."
+    },
 
 
-def judge_json(prompt):
-    resp = groq_client.chat.completions.create(
-        model=JUDGE_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0,
+    {
+        "id": 3,
+
+        "question":
+            "How much internet reimbursement do employees receive?",
+
+        "ground_truth":
+            "Employees receive Rs 2000 per month for home internet reimbursement.",
+
+        "expected_information":
+            "The retrieved context should contain the Rs 2000 monthly internet reimbursement."
+    },
+
+
+    {
+        "id": 4,
+
+        "question":
+            "When do promotions happen?",
+
+        "ground_truth":
+            "Promotions happen twice every year during March and September.",
+
+        "expected_information":
+            "The retrieved context should contain that promotions happen in March and September."
+    },
+
+
+    {
+        "id": 5,
+
+        "question":
+            "What is the gym benefit?",
+
+        "ground_truth":
+            "Employees receive Rs 3000 every month for gym memberships or fitness apps.",
+
+        "expected_information":
+            "The retrieved context should contain the Rs 3000 monthly wellness benefit for gym or fitness apps."
+    }
+]
+
+
+# ============================================================
+# PART 14 — LLM AS A JUDGE
+# ============================================================
+
+def llm_judge(prompt):
+
+    response = groq_client.chat.completions.create(
+
+        model="openai/gpt-oss-120b",
+
+        messages=[
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+
+        response_format={
+            "type": "json_object"
+        },
+
+        temperature=0
     )
-    text = resp.choices[0].message.content
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    return json.loads(match.group(0)) if match else {}
 
 
-def faithfulness_and_relevancy(question, context, answer, answerable):
-    prompt = f"""You are a strict evaluator.
-Break the ANSWER into atomic factual claims. For each claim decide:
-- "supported": true only if the CONTEXT directly supports the claim.
-- "relevant": true only if the claim helps answer the QUESTION.
-If the ANSWER is a refusal such as "I don't know", return an empty claims list.
-Return ONLY JSON: {{"claims":[{{"claim":"...","supported":true,"relevant":true}}]}}
-
-QUESTION: {question}
-CONTEXT: {context}
-ANSWER: {answer}"""
-    claims = judge_json(prompt).get("claims", [])
-    if not claims:  # refusal / empty answer
-        return 1.0, (1.0 if not answerable else 0.0)
-    faith = sum(bool(c.get("supported")) for c in claims) / len(claims)
-    rel = sum(bool(c.get("relevant")) for c in claims) / len(claims)
-    return faith, rel
+    return json.loads(
+        response.choices[0].message.content
+    )
 
 
-def correctness(question, answer, item):
-    if not item["answerable"]:
-        prompt = f"""Does the ANSWER refuse / say it does not know, WITHOUT giving a concrete answer?
-Return ONLY JSON: {{"refusal": true}} or {{"refusal": false}}
-QUESTION: {question}
-ANSWER: {answer}"""
-        return 1.0 if judge_json(prompt).get("refusal") else 0.0
+# ============================================================
+# PART 15 — CONTEXT PRECISION
+#
+# For every retrieved chunk, ask:
+#
+# "Is this chunk relevant to the question?"
+#
+# Precision =
+#
+# relevant retrieved chunks
+# -------------------------
+# total retrieved chunks
+# ============================================================
 
-    prompt = f"""You are a strict evaluator.
-For each EXPECTED FACT say whether the ANSWER states it correctly.
-Also say whether the ANSWER contradicts the GOLDEN TRUTH (e.g. gives a different number).
+def context_precision(
+    question,
+    retrieved_docs
+):
+
+    relevant_chunks = 0
+
+
+    for i, doc in enumerate(
+        retrieved_docs
+    ):
+
+        chunk = doc.payload["text"]
+
+
+        prompt = f"""
+You are evaluating the retrieval quality
+of a RAG system.
+
+Question:
+{question}
+
+Retrieved chunk:
+{chunk}
+
+Is this chunk relevant to answering
+the question?
+
 Return ONLY JSON:
-{{"facts":[{{"fact":"...","present":true}}],"contradiction":false}}
 
-QUESTION: {question}
-GOLDEN TRUTH: {item['golden_truth']}
-EXPECTED FACTS: {json.dumps(item['expected_info'])}
-ANSWER: {answer}"""
-    out = judge_json(prompt)
-    facts = out.get("facts", [])
-    if not facts or out.get("contradiction"):
+{{
+    "relevant": true,
+    "reason": "short explanation"
+}}
+
+Return true if the chunk contains information
+that is useful for answering the question.
+
+Return false if it is unrelated.
+"""
+
+
+        result = llm_judge(prompt)
+
+
+        if result["relevant"]:
+
+            relevant_chunks += 1
+
+
+    if len(retrieved_docs) == 0:
+
         return 0.0
-    return sum(bool(f.get("present")) for f in facts) / len(facts)
 
 
-# ---------------------------------------------------------------- runner
-def fmt(x):
-    return "  n/a" if x is None else f"{x:5.2f}"
+    return (
+        relevant_chunks
+        /
+        len(retrieved_docs)
+    )
 
 
-def evaluate(dataset_path="golden_dataset.json", top_k=3, use_filter=False):
-    with open(dataset_path, "r", encoding="utf-8") as f:
-        dataset = json.load(f)
+# ============================================================
+# PART 16 — CONTEXT RECALL
+#
+# Did we retrieve the information needed
+# to answer the question?
+# ============================================================
 
-    rows = []
-    for item in dataset:
-        answer, context, retrieved = rag_answer(item["question"], top_k, use_filter)
-        p, r = retrieval_metrics(retrieved, item["relevant_doc_ids"])
-        faith, rel = faithfulness_and_relevancy(
-            item["question"], context, answer, item["answerable"]
+def context_recall(
+    question,
+    context,
+    ground_truth
+):
+
+    prompt = f"""
+You are evaluating the retrieval quality
+of a RAG system.
+
+Question:
+{question}
+
+Ground Truth Answer:
+{ground_truth}
+
+Retrieved Context:
+{context}
+
+Does the retrieved context contain enough
+information to produce the ground truth answer?
+
+Return ONLY JSON:
+
+{{
+    "score": 0.0,
+    "reason": "short explanation"
+}}
+
+Scoring:
+
+1.0 = All important information needed for
+      the answer is present.
+
+0.7 = Most important information is present,
+      but some details are missing.
+
+0.5 = Some important information is present.
+
+0.0 = The required information is absent.
+"""
+
+
+    result = llm_judge(
+        prompt
+    )
+
+
+    return result
+
+
+# ============================================================
+# PART 17 — FAITHFULNESS
+#
+# Is the generated answer supported by
+# the retrieved context?
+# ============================================================
+
+def evaluate_faithfulness(
+    question,
+    context,
+    answer
+):
+
+    prompt = f"""
+You are evaluating a RAG system.
+
+Question:
+{question}
+
+Retrieved Context:
+{context}
+
+Generated Answer:
+{answer}
+
+Determine whether the claims in the
+generated answer are supported by
+the retrieved context.
+
+Return ONLY JSON:
+
+{{
+    "score": 0.0,
+    "reason": "short explanation"
+}}
+
+Scoring:
+
+1.0 = All claims are supported.
+
+0.7 = Mostly supported with minor issues.
+
+0.5 = Some claims are supported.
+
+0.0 = Unsupported or contradictory.
+"""
+
+
+    return llm_judge(
+        prompt
+    )
+
+
+# ============================================================
+# PART 18 — ANSWER RELEVANCY
+# ============================================================
+
+def evaluate_relevancy(
+    question,
+    answer
+):
+
+    prompt = f"""
+You are evaluating a RAG system.
+
+Question:
+{question}
+
+Generated Answer:
+{answer}
+
+Does the generated answer actually
+answer the question?
+
+Return ONLY JSON:
+
+{{
+    "score": 0.0,
+    "reason": "short explanation"
+}}
+
+Scoring:
+
+1.0 = Directly answers the question.
+
+0.7 = Mostly answers the question.
+
+0.5 = Partially answers the question.
+
+0.0 = Completely off-topic.
+"""
+
+
+    return llm_judge(
+        prompt
+    )
+
+
+# ============================================================
+# PART 19 — ANSWER CORRECTNESS
+# ============================================================
+
+def evaluate_correctness(
+    answer,
+    ground_truth
+):
+
+    prompt = f"""
+You are evaluating a RAG system.
+
+Generated Answer:
+{answer}
+
+Ground Truth Answer:
+{ground_truth}
+
+Determine whether the generated answer
+is factually correct compared with
+the ground truth.
+
+Return ONLY JSON:
+
+{{
+    "score": 0.0,
+    "reason": "short explanation"
+}}
+
+Scoring:
+
+1.0 = Completely correct.
+
+0.7 = Mostly correct with minor omissions.
+
+0.5 = Partially correct.
+
+0.0 = Incorrect or contradictory.
+"""
+
+
+    return llm_judge(
+        prompt
+    )
+
+
+# ============================================================
+# PART 20 — RUN COMPLETE EVALUATION
+# ============================================================
+
+def run_evaluation():
+
+    print("\n")
+
+    print("=" * 70)
+
+    print(
+        "                    RAG EVALUATION"
+    )
+
+    print("=" * 70)
+
+
+    all_scores = {
+
+        "precision": [],
+
+        "recall": [],
+
+        "faithfulness": [],
+
+        "relevancy": [],
+
+        "correctness": []
+    }
+
+
+    # ========================================================
+    # RUN EVERY GOLDEN QUESTION THROUGH THE REAL RAG
+    # ========================================================
+
+    for test in golden_dataset:
+
+        question = test["question"]
+
+
+        print("\n")
+
+        print("-" * 70)
+
+        print(
+            f"QUESTION: {question}"
         )
-        corr = correctness(item["question"], answer, item)
-        rows.append({
-            "id": item["id"], "question": item["question"],
-            "scenario": item["scenario"], "golden_truth": item["golden_truth"],
-            "answer": answer, "retrieved_ids": retrieved,
-            "relevant_ids": item["relevant_doc_ids"],
-            "precision": p, "recall": r,
-            "faithfulness": faith, "correctness": corr, "relevancy": rel,
-        })
-        time.sleep(1)  # be gentle with Groq rate limits
 
-    print(f"\nMode: {'ACTIVE-ONLY filter' if use_filter else 'NO filter'} | top_k={top_k}\n")
-    print(f"{'ID':<5}{'Prec':>6}{'Rec':>6}{'Faith':>7}{'Corr':>6}{'Rel':>6}  Retrieved")
-    for x in rows:
-        print(f"{x['id']:<5}{fmt(x['precision']):>6}{fmt(x['recall']):>6}"
-              f"{fmt(x['faithfulness']):>7}{fmt(x['correctness']):>6}"
-              f"{fmt(x['relevancy']):>6}  {x['retrieved_ids']}")
 
-    def avg(key):
-        vals = [x[key] for x in rows if x[key] is not None]
-        return sum(vals) / len(vals) if vals else 0.0
+        # ----------------------------------------------------
+        # RETRIEVAL
+        # ----------------------------------------------------
 
-    print("\nAVERAGES")
-    for k in ["precision", "recall", "faithfulness", "correctness", "relevancy"]:
-        print(f"  {k:<13}: {avg(k):.3f}")
+        results = search(
+            question,
+            top_k=3
+        )
 
-    print("\nDETAILS")
-    for x in rows:
-        print(f"\n[{x['id']}] {x['question']}\n  scenario : {x['scenario']}"
-              f"\n  golden   : {x['golden_truth']}\n  answer   : {x['answer']}")
 
-    out = "eval_results_filtered.json" if use_filter else "eval_results_baseline.json"
-    with open(out, "w", encoding="utf-8") as f:
-        json.dump(rows, f, indent=2, ensure_ascii=False)
-    print(f"\nSaved per-question results to {out}")
+        # ----------------------------------------------------
+        # DISPLAY RETRIEVED DOCUMENTS
+        # ----------------------------------------------------
 
+        print("\nRetrieved Documents:")
+
+
+        for i, result in enumerate(
+            results
+        ):
+
+            print(
+                f"\nChunk {i + 1}"
+            )
+
+            print(
+                f"Score: {result.score:.3f}"
+            )
+
+            print(
+                result.payload["text"]
+            )
+
+
+        # ----------------------------------------------------
+        # CREATE CONTEXT
+        # ----------------------------------------------------
+
+        context = "\n".join(
+
+            result.payload["text"]
+
+            for result in results
+        )
+
+
+        # ----------------------------------------------------
+        # GENERATE ANSWER
+        # ----------------------------------------------------
+
+        answer = ask_llm(
+            question,
+            context
+        )
+
+
+        print("\nGenerated Answer:")
+
+        print(answer)
+
+
+        # ====================================================
+        # METRIC 1 — CONTEXT PRECISION
+        # ====================================================
+
+        precision = context_precision(
+
+            question,
+
+            results
+        )
+
+
+        # ====================================================
+        # METRIC 2 — CONTEXT RECALL
+        # ====================================================
+
+        recall_result = context_recall(
+
+            question,
+
+            context,
+
+            test["ground_truth"]
+        )
+
+
+        recall = float(
+            recall_result["score"]
+        )
+
+
+        # ====================================================
+        # METRIC 3 — FAITHFULNESS
+        # ====================================================
+
+        faithfulness_result = (
+            evaluate_faithfulness(
+
+                question,
+
+                context,
+
+                answer
+            )
+        )
+
+
+        faithfulness = float(
+            faithfulness_result["score"]
+        )
+
+
+        # ====================================================
+        # METRIC 4 — ANSWER RELEVANCY
+        # ====================================================
+
+        relevancy_result = evaluate_relevancy(
+
+            question,
+
+            answer
+        )
+
+
+        relevancy = float(
+            relevancy_result["score"]
+        )
+
+
+        # ====================================================
+        # METRIC 5 — ANSWER CORRECTNESS
+        # ====================================================
+
+        correctness_result = (
+            evaluate_correctness(
+
+                answer,
+
+                test["ground_truth"]
+            )
+        )
+
+
+        correctness = float(
+            correctness_result["score"]
+        )
+
+
+        # ====================================================
+        # SAVE SCORES
+        # ====================================================
+
+        all_scores["precision"].append(
+            precision
+        )
+
+        all_scores["recall"].append(
+            recall
+        )
+
+        all_scores["faithfulness"].append(
+            faithfulness
+        )
+
+        all_scores["relevancy"].append(
+            relevancy
+        )
+
+        all_scores["correctness"].append(
+            correctness
+        )
+
+
+        # ====================================================
+        # PRINT SCORES
+        # ====================================================
+
+        print("\nScores")
+
+        print(
+            f"Context Precision : {precision:.2f}"
+        )
+
+        print(
+            f"Context Recall    : {recall:.2f}"
+        )
+
+        print(
+            f"Faithfulness      : {faithfulness:.2f}"
+        )
+
+        print(
+            f"Answer Relevancy  : {relevancy:.2f}"
+        )
+
+        print(
+            f"Answer Correctness: {correctness:.2f}"
+        )
+
+
+        # ====================================================
+        # DIAGNOSIS
+        # ====================================================
+
+        print("\nDiagnosis")
+
+
+        if precision < 0.7:
+
+            print(
+                "❌ Retrieval is returning irrelevant chunks."
+            )
+
+
+        if recall < 0.7:
+
+            print(
+                "❌ Retrieval is missing important information."
+            )
+
+
+        if faithfulness < 0.7:
+
+            print(
+                "❌ Answer is not properly grounded."
+            )
+
+
+        if relevancy < 0.7:
+
+            print(
+                "❌ Answer is not sufficiently relevant."
+            )
+
+
+        if correctness < 0.7:
+
+            print(
+                "❌ Answer is not sufficiently correct."
+            )
+
+
+        if (
+            precision >= 0.7
+            and recall >= 0.7
+            and faithfulness >= 0.7
+            and relevancy >= 0.7
+            and correctness >= 0.7
+        ):
+
+            print(
+                "✅ Good RAG response."
+            )
+
+
+    # ========================================================
+    # FINAL SUMMARY
+    # ========================================================
+
+    print("\n")
+
+    print("=" * 70)
+
+    print(
+        "                    FINAL SUMMARY"
+    )
+
+    print("=" * 70)
+
+
+    for metric, values in all_scores.items():
+
+        average = (
+            sum(values)
+            /
+            len(values)
+        )
+
+
+        print(
+            f"{metric.capitalize():20}: {average:.2f}"
+        )
+
+
+# ============================================================
+# MAIN
+# ============================================================
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--top-k", type=int, default=3)
-    ap.add_argument("--filter-active", action="store_true")
-    ap.add_argument("--skip-ingest", action="store_true")
-    args = ap.parse_args()
 
-    if not args.skip_ingest:
-        ingest()
-    evaluate(top_k=args.top_k, use_filter=args.filter_active)
+    run_evaluation()
