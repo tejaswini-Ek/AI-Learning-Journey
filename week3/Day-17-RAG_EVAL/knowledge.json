@@ -1,0 +1,28 @@
+[
+  {"doc_id": "leave_001", "text": "Employee receives 24 days of paid leave per year", "category": "leave", "is_active": true},
+  {"doc_id": "leave_002", "text": "Employee receives 20 days of paid leave per year", "category": "leave", "is_active": false},
+  {"doc_id": "leave_003", "text": "Employees can carry forward up to 5 unused paid leave days to the next year, and carried leave expires on 31 March.", "category": "leave", "is_active": true},
+  {"doc_id": "leave_004", "text": "Female employees are entitled to 26 weeks of paid maternity leave.", "category": "leave", "is_active": true},
+  {"doc_id": "leave_005", "text": "Male employees are entitled to 10 days of paid paternity leave.", "category": "leave", "is_active": true},
+  {"doc_id": "leave_006", "text": "The company gives 12 public holidays per calendar year.", "category": "leave", "is_active": true},
+  {"doc_id": "leave_007", "text": "Leave requests must be submitted at least 3 working days in advance through the HRMS portal.", "category": "leave", "is_active": true},
+
+  {"doc_id": "work_001", "text": "Employees work from the office on Tuesday, Wednesday and Thursday.", "category": "workplace", "is_active": true},
+  {"doc_id": "work_002", "text": "Monday and Friday are optional work-from-home days.", "category": "workplace", "is_active": true},
+  {"doc_id": "work_003", "text": "Core working hours are 10 AM to 4 PM, and employees must be online and reachable during this time.", "category": "workplace", "is_active": true},
+  {"doc_id": "work_004", "text": "Employees can work from anywhere for up to 30 days per year with prior manager approval.", "category": "workplace", "is_active": true},
+
+  {"doc_id": "reimb_001", "text": "Employees receive Rs 3000 per month for gym reimbursement.", "category": "reimbursement", "is_active": true},
+  {"doc_id": "reimb_002", "text": "Employees can claim Rs 2000 per month for home internet", "category": "reimbursement", "is_active": true},
+  {"doc_id": "reimb_003", "text": "Employees receive Rs 2000 per month for gym reimbursement.", "category": "reimbursement", "is_active": false},
+  {"doc_id": "reimb_004", "text": "Employees can claim Rs 500 per month for mobile phone bills.", "category": "reimbursement", "is_active": true},
+  {"doc_id": "reimb_005", "text": "Employees get a learning budget of Rs 25000 per year for courses and certifications.", "category": "reimbursement", "is_active": true},
+  {"doc_id": "reimb_006", "text": "Cab fare is fully reimbursed when an employee works late and leaves the office after 9 PM.", "category": "reimbursement", "is_active": true},
+  {"doc_id": "reimb_007", "text": "All reimbursement claims must be submitted with bills by the 5th of the following month.", "category": "reimbursement", "is_active": true},
+
+  {"doc_id": "career_001", "text": " Employees have a 90 day notice period", "category": "career", "is_active": true},
+  {"doc_id": "career_002", "text": "Employees have a 60 day notice period", "category": "career", "is_active": false},
+  {"doc_id": "career_003", "text": "The probation period for new employees is 6 months.", "category": "career", "is_active": true},
+  {"doc_id": "career_004", "text": "Annual performance appraisals are conducted every April.", "category": "career", "is_active": true},
+  {"doc_id": "career_005", "text": "Employees become eligible for promotion after completing 18 months in their current role.", "category": "career", "is_active": true}
+]
